@@ -21,6 +21,7 @@ class Player:
         command = [
             "mpv",
             "--no-video",
+            "--volume=66",
             "--idle=yes",
             "--force-window=no",
             f"--input-ipc-server={self.socket_path}",
@@ -126,4 +127,29 @@ class Player:
         return None
 
     def close(self):
-        self.command(["quit"])
+        # Stop audio first, then ask our MPV instance to quit.
+        if self.process is not None:
+            if self.process.poll() is None:
+                self.command(["stop"])
+                self.command(["quit"])
+
+                try:
+                    self.process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    self.process.terminate()
+
+                    try:
+                        self.process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        self.process.kill()
+                        self.process.wait()
+
+            self.process = None
+
+        # Remove only our own IPC socket.
+        try:
+            if os.path.exists(self.socket_path):
+                os.unlink(self.socket_path)
+        except OSError:
+            pass
+

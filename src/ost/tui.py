@@ -95,6 +95,90 @@ class SearchScreen(ModalScreen):
         self.dismiss(None)
 
 
+
+
+class FavoritesScreen(ModalScreen):
+    CSS = """
+    FavoritesScreen {
+        align: center middle;
+        background: #000000 70%;
+    }
+
+    #favorites-box {
+        width: 75%;
+        height: 80%;
+        border: round #a855f7;
+        background: #0b1422;
+        padding: 2;
+    }
+
+    #favorites-list {
+        height: 1fr;
+        margin-top: 1;
+    }
+
+    #favorites-help {
+        color: #94a3b8;
+        margin-top: 1;
+    }
+    """
+
+    BINDINGS = [
+        ("escape", "cancel", "Close"),
+        ("delete", "remove_selected", "Remove"),
+    ]
+
+    def __init__(self):
+        super().__init__()
+        self.items = []
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="favorites-box"):
+            yield Label("★ YOUR FAVOURITES")
+            yield ListView(id="favorites-list")
+            yield Static("↑ ↓ Navigate   ENTER Play   DEL Remove   ESC Close",
+                         id="favorites-help")
+
+    def on_mount(self):
+        self.reload_items()
+
+    def reload_items(self):
+        self.items = favorites.all_favorites()
+        view = self.query_one("#favorites-list", ListView)
+        view.clear()
+
+        for item in self.items:
+            view.append(ListItem(Label(
+                item.get("title", "Unknown track")[:60]
+            )))
+
+        if self.items:
+            view.index = 0
+            view.focus()
+        else:
+            self.query_one("#favorites-help", Static).update(
+                "No favourites saved yet. Press ESC to return."
+            )
+
+    def on_list_view_selected(self, event: ListView.Selected):
+        if event.index is not None and event.index < len(self.items):
+            self.dismiss(self.items[event.index])
+
+    def action_remove_selected(self):
+        view = self.query_one("#favorites-list", ListView)
+        index = view.index
+
+        if index is None or index >= len(self.items):
+            return
+
+        favorites.remove(index + 1)
+        self.reload_items()
+        self.notify("Favourite removed.")
+
+    def action_cancel(self):
+        self.dismiss(None)
+
+
 class OSTApp(App):
     CSS = """
     Screen {
@@ -180,9 +264,10 @@ class OSTApp(App):
     #visualizer {
         color: #4ade80;
         text-align: center;
-        height: 10;
-        margin-top: 2;
-        margin-bottom: 2;
+        height: 17;
+        width: 100%;
+        margin-top: 1;
+        margin-bottom: 1;
     }
 
     #status {
@@ -206,11 +291,16 @@ class OSTApp(App):
     BINDINGS = [
         ("/", "search", "Search"),
         ("f", "favorite", "Favourite"),
+        ("l", "open_favorites", "Favourites"),
         ("q", "focus_queue", "Queue"),
         ("space", "toggle_pause", "Play/Pause"),
         ("n", "next_track", "Next"),
         ("b", "previous_track", "Previous"),
         ("s", "shuffle", "Shuffle"),
+        ("]", "volume_up", "Volume +"),
+        ("[", "volume_down", "Volume -"),
+        ("m", "toggle_mute", "Mute"),
+        ("v", "show_volume", "Volume"),
         ("escape", "focus_playlists", "Back"),
         ("ctrl+q", "quit", "Quit"),
     ]
@@ -222,6 +312,7 @@ class OSTApp(App):
         self.playlist_paths = []
         self.queue_items = []
         self.queue_signature = None
+        self.previous_volume = 100
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -234,10 +325,11 @@ class OSTApp(App):
             with Vertical(id="center"):
                 yield Label("NOW PLAYING", classes="heading")
                 yield Static("♪ Nothing playing", id="track")
-                yield Static("OST AUDIO SPECTRUM · 32 BANDS", id="artist")
+                yield Static("OST AUDIO SPECTRUM · LIVE", id="artist")
                 yield Static("", id="visualizer")
                 yield Static("● WAITING FOR AUDIO", id="status")
                 yield Static("", id="progress")
+                yield Static("🔊 VOLUME 100%", id="volume")
 
             with Vertical(id="right"):
                 yield Label("UP NEXT · Q TO FOCUS", classes="heading")
@@ -336,6 +428,12 @@ class OSTApp(App):
 
         self.query_one("#progress", Static).update(progress)
 
+        volume = self.player.get("volume")
+        if isinstance(volume, (int, float)):
+            self.query_one("#volume", Static).update(
+                f"🔊 VOLUME {int(volume)}%"
+            )
+
         queue = self.player.queue()
         signature = tuple(
             (item.get("filename"), item.get("current"))
@@ -356,9 +454,10 @@ class OSTApp(App):
                 )))
 
     def refresh_visualizer(self):
-        self.query_one("#visualizer", Static).update(
-            self.visualizer.render()
-        )
+        widget = self.query_one("#visualizer", Static)
+        width = max(8, widget.size.width - 2)
+        self.visualizer.HEIGHT = max(5, min(10, (widget.size.height - 3) // 2))
+        widget.update(self.visualizer.render(width=width))
 
     def action_search(self):
         self.push_screen(SearchScreen(), self.on_search_result)
@@ -383,6 +482,19 @@ class OSTApp(App):
         else:
             self.notify("Already in favourites.")
 
+
+    def action_open_favorites(self):
+        self.push_screen(FavoritesScreen(), self.on_favorite_selected)
+
+    def on_favorite_selected(self, result):
+        if not result or not result.get("url"):
+            return
+
+        self.player.load_file(result["url"])
+        self.player.play()
+        self.refresh_player()
+        self.notify(f"Now playing: {result.get('title', 'Favourite')}")
+
     def action_focus_queue(self):
         self.query_one("#queue", ListView).focus()
 
@@ -405,6 +517,36 @@ class OSTApp(App):
         self.player.shuffle()
         self.refresh_player()
         self.notify("Queue shuffled.")
+
+
+    def action_volume_up(self):
+        volume = self.player.get("volume")
+        if isinstance(volume, (int, float)):
+            self.player.volume(min(100, volume + 5))
+            self.refresh_player()
+
+    def action_volume_down(self):
+        volume = self.player.get("volume")
+        if isinstance(volume, (int, float)):
+            self.player.volume(max(0, volume - 5))
+            self.refresh_player()
+
+    def action_toggle_mute(self):
+        volume = self.player.get("volume")
+        if not isinstance(volume, (int, float)):
+            return
+
+        if volume > 0:
+            self.previous_volume = volume
+            self.player.volume(0)
+        else:
+            self.player.volume(self.previous_volume or 50)
+
+        self.refresh_player()
+
+    def action_show_volume(self):
+        volume = self.player.get("volume")
+        self.notify(f"Current volume: {int(volume)}%" if isinstance(volume, (int, float)) else "Volume unavailable")
 
     def on_unmount(self):
         self.visualizer.stop()
