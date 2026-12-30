@@ -1,11 +1,15 @@
 import time
 
 from .player import Player
-from . import playlists, search
+from . import playlists, search, library, favorites
 
 
 HELP = """
 ╭────────────── OST 3.1 ──────────────╮
+ library             Browse local music
+ favorite            Save current track
+ favorites           Show saved tracks
+ unfavorite <n>      Remove a favourite
  search <name>     Search YouTube
  save              Save selected song
  save new <name>   Create playlist and save
@@ -41,11 +45,147 @@ class OST:
         self.player.play()
         print("🔀 Loaded:", playlists.display_name(path))
 
+    @staticmethod
+    def format_time(seconds):
+        if seconds is None:
+            return "--:--"
+        seconds = max(0, int(seconds))
+        return f"{seconds // 60:02d}:{seconds % 60:02d}"
+
     def show_now(self):
-        title = self.player.get("media-title") or "Nothing playing"
+        idle = self.player.get("idle-active")
+
+        if idle is True:
+            print("\\n♪ Nothing playing")
+            return
+
+        title = (
+            self.player.get("media-title")
+            or self.player.get("filename")
+            or "Unknown track"
+        )
+
         paused = self.player.get("pause")
-        print("\n♪", title)
-        print("Ⅱ Paused" if paused else "▶ Playing")
+        position = self.player.get("time-pos")
+        duration = self.player.get("duration")
+        volume = self.player.get("volume")
+
+        print("\\n╭────────────── NOW PLAYING ──────────────╮")
+        print(f"│ ♪ {str(title)[:36]:<36} │")
+
+        if self.current:
+            name = playlists.display_name(self.current)
+            print(f"│ 📀 {name[:36]:<36} │")
+
+        if isinstance(position, (int, float)) and isinstance(duration, (int, float)) and duration > 0:
+            width = 22
+            filled = min(width, int(width * position / duration))
+            bar = "━" * filled + "●" + "─" * (width - filled)
+            progress = (
+                f"{self.format_time(position)} "
+                f"{bar} {self.format_time(duration)}"
+            )
+            print(f"│ {progress[:38]:<38} │")
+        else:
+            print("│ Progress unavailable                    │")
+
+        state = "Ⅱ Paused" if paused else "▶ Playing"
+        volume_text = f"🔊 Volume: {int(volume)}%" if isinstance(volume, (int, float)) else "🔊 Volume: --"
+        print(f"│ {state:<15} {volume_text:<22} │")
+        print("╰─────────────────────────────────────────╯")
+
+    def favorite_song(self):
+        track = self.player.current_track()
+
+        if not track or not track.get("url"):
+            print("No current track found.")
+            return
+
+        title = track.get("title") or track["url"]
+
+        if favorites.add(title, track["url"]):
+            print(f"⭐ Added to favourites: {title}")
+        else:
+            print("Already in favourites.")
+
+    def show_favorites(self):
+        items = favorites.all_favorites()
+
+        if not items:
+            print("No favourites saved yet. Play a song and type 'favorite'.")
+            return
+
+        print("\\n⭐ YOUR FAVOURITES")
+        for i, item in enumerate(items, 1):
+            print(f" {i}. {item.get('title', item.get('url', 'Unknown'))}")
+
+    def remove_favorite(self, argument):
+        if not argument.isdigit():
+            print("Usage: unfavorite <number>")
+            return
+
+        removed = favorites.remove(int(argument))
+
+        if removed:
+            print("Removed:", removed.get("title", removed.get("url")))
+        else:
+            print("Favourite number not found.")
+
+    def browse_library(self):
+        categories = library.categories()
+
+        print("\\n╭────────── LOCAL MUSIC LIBRARY ──────────╮")
+        print(f"│ Total local tracks: {len(library.tracks()):<20}│")
+        print("╰─────────────────────────────────────────╯")
+
+        if not categories:
+            print("No library categories found.")
+            return
+
+        print("\\nCategories:")
+        print(" 0. All tracks")
+
+        for i, category in enumerate(categories, 1):
+            count = len(library.tracks(category.name))
+            print(f" {i}. {category.name} ({count} tracks)")
+
+        choice = input("\\nChoose category (or q to cancel): ").strip()
+
+        if choice.lower() in ("q", "quit", "cancel"):
+            return
+
+        if choice == "0":
+            selected_category = None
+        elif choice.isdigit() and 1 <= int(choice) <= len(categories):
+            selected_category = categories[int(choice) - 1].name
+        else:
+            print("Invalid category.")
+            return
+
+        tracks = library.tracks(selected_category)
+
+        if not tracks:
+            print("No local tracks in this category.")
+            return
+
+        print("\\nTracks:")
+        for i, track in enumerate(tracks, 1):
+            print(f" {i}. {library.display_name(track)}")
+
+        while True:
+            choice = input("\\nSelect track number (or q to cancel): ").strip()
+
+            if choice.lower() in ("q", "quit", "cancel"):
+                return
+
+            if choice.isdigit() and 1 <= int(choice) <= len(tracks):
+                track = tracks[int(choice) - 1]
+                self.player.load_file(str(track))
+                self.player.play()
+                print("\\n▶ Now playing:", library.display_name(track))
+                return
+
+            print("Choose a valid track number.")
 
     def search_song(self, query):
         print(f"\n🔎 Searching YouTube: {query}")
@@ -118,6 +258,18 @@ class OST:
 
                 elif command == "help":
                     print(HELP)
+
+                elif command == "favorite":
+                    self.favorite_song()
+
+                elif command == "favorites":
+                    self.show_favorites()
+
+                elif command == "unfavorite":
+                    self.remove_favorite(argument)
+
+                elif command == "library":
+                    self.browse_library()
 
                 elif command == "search":
                     self.search_song(argument)

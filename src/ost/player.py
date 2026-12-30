@@ -115,5 +115,15 @@ class Player:
             "duration": self.get("duration"),
         }
 
+    def current_track(self):
+        for item in self.queue():
+            if item.get("current"):
+                return {
+                    "title": item.get("title") or self.get("media-title"),
+                    "url": item.get("filename"),
+                }
+
+        return None
+
     def close(self):
         self.command(["quit"])
