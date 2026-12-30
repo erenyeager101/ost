@@ -11,7 +11,7 @@ class AudioVisualizer:
         self.thread = None
         self.running = False
         self.lock = threading.Lock()
-        self.bars = [0.0] * 16
+        self.bars = [0.0] * 32
 
     def start(self):
         if self.running:
@@ -23,8 +23,7 @@ class AudioVisualizer:
 
         self.process = subprocess.Popen(
             [
-                "parec",
-                "--raw",
+                "parec", "--raw",
                 "--format=float32le",
                 "--rate=48000",
                 "--channels=2",
@@ -42,12 +41,12 @@ class AudioVisualizer:
         self.thread.start()
 
     def _capture(self):
-        sample_rate = 48000
-        frames = 2048
+        rate = 48000
+        frames = 4096
         byte_count = frames * 2 * 4
 
-        frequencies = np.fft.rfftfreq(frames, 1 / sample_rate)
-        edges = np.geomspace(45, 14000, 17)
+        frequencies = np.fft.rfftfreq(frames, 1 / rate)
+        edges = np.geomspace(35, 16000, 33)
         window = np.hanning(frames)
 
         while self.running:
@@ -60,22 +59,20 @@ class AudioVisualizer:
             audio = audio.reshape(-1, 2).mean(axis=1)
 
             spectrum = np.abs(np.fft.rfft(audio * window))
-            spectrum = spectrum / (frames / 2)
+            spectrum /= frames / 2
 
             values = []
 
-            for i in range(16):
+            for i in range(32):
                 mask = (
                     (frequencies >= edges[i]) &
                     (frequencies < edges[i + 1])
                 )
 
-                if mask.any():
-                    magnitude = np.sqrt(
-                        np.mean(spectrum[mask] ** 2)
-                    )
-                else:
-                    magnitude = 0
+                magnitude = (
+                    np.sqrt(np.mean(spectrum[mask] ** 2))
+                    if mask.any() else 0
+                )
 
                 db = 20 * math.log10(magnitude + 1e-9)
                 level = max(0, min(8, (db + 65) * 8 / 45))
@@ -83,24 +80,21 @@ class AudioVisualizer:
 
             with self.lock:
                 self.bars = [
-                    max(new, old * 0.72)
+                    max(new, old * 0.78)
                     for old, new in zip(self.bars, values)
                 ]
 
     def render(self):
-        height = 8
-
         with self.lock:
             bars = [round(value) for value in self.bars]
 
         rows = []
 
-        for level in range(height, 0, -1):
-            row = " ".join(
+        for level in range(8, 0, -1):
+            rows.append(" ".join(
                 "█" if value >= level else " "
                 for value in bars
-            )
-            rows.append(row)
+            ))
 
         return "\n".join(rows)
 
@@ -109,5 +103,8 @@ class AudioVisualizer:
 
         if self.process:
             self.process.terminate()
-            self.process.wait()
+            try:
+                self.process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
             self.process = None
