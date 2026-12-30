@@ -9,6 +9,7 @@ HELP = """
  library             Browse local music
  favorite            Save current track
  favorites           Show saved tracks
+ playfav <n>         Play a favourite
  unfavorite <n>      Remove a favourite
  search <name>     Search YouTube
  save              Save selected song
@@ -118,6 +119,31 @@ class OST:
         print("\\n⭐ YOUR FAVOURITES")
         for i, item in enumerate(items, 1):
             print(f" {i}. {item.get('title', item.get('url', 'Unknown'))}")
+
+    def play_favorite(self, argument):
+        if not argument.isdigit():
+            print("Usage: playfav <number>")
+            return
+
+        items = favorites.all_favorites()
+        index = int(argument)
+
+        if index < 1 or index > len(items):
+            print("Favourite number not found.")
+            return
+
+        track = items[index - 1]
+        title = track.get("title", "Unknown track")
+        url = track.get("url")
+
+        if not url:
+            print("This favourite has no playable URL.")
+            return
+
+        self.player.load_file(url)
+        self.player.play()
+        self.selected = {"title": title, "url": url}
+        print("⭐ Now playing:", title)
 
     def remove_favorite(self, argument):
         if not argument.isdigit():
@@ -264,6 +290,9 @@ class OST:
 
                 elif command == "favorites":
                     self.show_favorites()
+
+                elif command == "playfav":
+                    self.play_favorite(argument)
 
                 elif command == "unfavorite":
                     self.remove_favorite(argument)
