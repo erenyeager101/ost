@@ -17,7 +17,7 @@ HELP = """
  playlists         List playlists
  select <name>     Switch playlist
  new <name>        Create playlist
- play              Resume playback
+ play              Resume playback\n play <n>          Play queue item\n seek <seconds>    Seek forward/backward\n status            Playback status
  pause             Pause / resume
  next              Next track
  prev              Previous track
@@ -333,10 +333,34 @@ class OST:
                         print("Playlist not found.")
 
                 elif command == "play":
-                    if self.player.get("idle-active"):
+                    if argument:
+                        try:
+                            index = int(argument)
+                            queue = self.player.queue()
+                            if 1 <= index <= len(queue):
+                                self.player.play_index(index - 1)
+                                time.sleep(0.3)
+                                self.show_now()
+                            else:
+                                print("Queue item not found.")
+                        except ValueError:
+                            print("Usage: play <queue-number>")
+                    elif self.player.get("idle-active"):
                         self.load_playlist(self.current)
                     else:
                         self.player.play()
+                    if not argument:
+                        self.show_now()
+
+                elif command == "seek":
+                    try:
+                        seconds = float(argument)
+                        self.player.seek(seconds)
+                        print(f"⏩ Seeked {seconds:+g} seconds.")
+                    except ValueError:
+                        print("Usage: seek 60 or seek -10")
+
+                elif command == "status":
                     self.show_now()
 
                 elif command == "pause":
@@ -371,12 +395,16 @@ class OST:
                         print(f"{marker}{i}. {title}")
 
                 elif command == "volume":
-                    try:
-                        value = max(0, min(100, int(argument)))
-                        self.player.volume(value)
-                        print("🔊 Volume:", value)
-                    except ValueError:
-                        print("Usage: volume 50")
+                    if not argument:
+                        value = self.player.get("volume")
+                        print(f"🔊 Volume: {int(value)}%" if isinstance(value, (int, float)) else "Volume unavailable.")
+                    else:
+                        try:
+                            value = max(0, min(100, int(argument)))
+                            self.player.volume(value)
+                            print("🔊 Volume:", value)
+                        except ValueError:
+                            print("Usage: volume 50")
 
                 else:
                     print("Unknown command. Type help.")

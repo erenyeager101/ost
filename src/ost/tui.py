@@ -10,7 +10,7 @@ from textual.widgets import (
 
 from .player import Player
 from .visualizer import AudioVisualizer
-from . import playlists, favorites, search
+from . import playlists, favorites, search, artwork
 
 
 class SearchScreen(ModalScreen):
@@ -180,6 +180,9 @@ class FavoritesScreen(ModalScreen):
 
 
 class OSTApp(App):
+    TITLE = "OST"
+    SUB_TITLE = "OPEN SOUNDTRACK TERMINAL"
+
     CSS = """
     Screen {
         background: #080d18;
@@ -261,6 +264,14 @@ class OSTApp(App):
         text-align: center;
     }
 
+    #artwork {
+        width: 100%;
+        height: 16;
+        content-align: center middle;
+        margin-top: 1;
+        margin-bottom: 1;
+    }
+
     #visualizer {
         color: #4ade80;
         text-align: center;
@@ -296,6 +307,10 @@ class OSTApp(App):
         ("space", "toggle_pause", "Play/Pause"),
         ("n", "next_track", "Next"),
         ("b", "previous_track", "Previous"),
+        ("left", "seek_back", "Back 5s"),
+        ("right", "seek_forward", "Forward 5s"),
+        ("shift+left", "seek_back_large", "Back 10s"),
+        ("shift+right", "seek_forward_large", "Forward 10s"),
         ("s", "shuffle", "Shuffle"),
         ("]", "volume_up", "Volume +"),
         ("[", "volume_down", "Volume -"),
@@ -313,6 +328,7 @@ class OSTApp(App):
         self.queue_items = []
         self.queue_signature = None
         self.previous_volume = 100
+        self.artwork_source = None
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -325,7 +341,8 @@ class OSTApp(App):
             with Vertical(id="center"):
                 yield Label("NOW PLAYING", classes="heading")
                 yield Static("♪ Nothing playing", id="track")
-                yield Static("OST AUDIO SPECTRUM · LIVE", id="artist")
+                yield Static("Unknown artist · Unknown album", id="artist")
+                yield Static("♪", id="artwork")
                 yield Static("", id="visualizer")
                 yield Static("● WAITING FOR AUDIO", id="status")
                 yield Static("", id="progress")
@@ -403,7 +420,49 @@ class OSTApp(App):
     def refresh_player(self):
         status = self.player.status()
         title = status["title"] or "Nothing playing"
+        metadata = status.get("metadata") or {}
+        description = metadata.get("ytdl_description", "")
+
+        artist = ""
+        album = ""
+        release = ""
+
+        if description:
+            lines = [
+                line.strip()
+                for line in description.splitlines()
+                if line.strip()
+            ]
+
+            if len(lines) >= 2:
+                details = lines[1].split(" · ")
+                if len(details) >= 2:
+                    artist = details[1]
+
+            if len(lines) >= 3:
+                album = lines[2]
+
+            for line in lines:
+                if line.startswith("Released on:"):
+                    release = line.replace("Released on:", "").strip()
+
+        info = [value for value in (artist, album, release) if value]
+
         self.query_one("#track", Static).update(f"♪ {title}")
+        self.query_one("#artist", Static).update(" · ".join(info))
+
+        # Load artwork whenever the playing track changes.
+        track = self.player.current_track()
+        artwork_source = track.get("url") if track else None
+
+        if artwork_source != self.artwork_source:
+            self.artwork_source = artwork_source
+
+            if artwork_source:
+                self.load_artwork(artwork_source, 36, 14)
+            else:
+                self.query_one("#artwork", Static).update("♪")
+
 
         if status["playing"]:
             state = "Ⅱ PAUSED" if status["paused"] else "▶ PLAYING"
@@ -416,12 +475,20 @@ class OSTApp(App):
         duration = status["duration"]
 
         if isinstance(position, (int, float)) and isinstance(duration, (int, float)) and duration > 0:
-            width = 24
-            filled = min(width, int(width * position / duration))
-            bar = "━" * filled + "●" + "─" * (width - filled)
+            widget = self.query_one("#progress", Static)
+            available = max(12, widget.size.width - 24)
+            width = min(available, 60)
+
+            ratio = max(0.0, min(1.0, position / duration))
+            filled = min(width, int(width * ratio))
+
+            bar = "━" * filled + "●" + "─" * max(0, width - filled - 1)
+
+            remaining = max(0, duration - position)
             progress = (
                 f"{self.format_time(position)} {bar} "
                 f"{self.format_time(duration)}"
+                f"  (-{self.format_time(remaining)})"
             )
         else:
             progress = "TIME --:--"
@@ -452,6 +519,22 @@ class OSTApp(App):
                 view.append(ListItem(Label(
                     f"{marker}{i:02d}. {title[:25]}"
                 )))
+
+    @work(thread=True, exclusive=True, group="artwork")
+    def load_artwork(self, source, width, height):
+        try:
+            rendered = artwork.render_thumbnail(source, width, height)
+        except Exception:
+            rendered = None
+
+        self.call_from_thread(self.show_artwork, source, rendered)
+
+    def show_artwork(self, source, rendered):
+        if source != self.artwork_source:
+            return
+
+        widget = self.query_one("#artwork", Static)
+        widget.update(rendered if rendered else "♪ ARTWORK UNAVAILABLE")
 
     def refresh_visualizer(self):
         widget = self.query_one("#visualizer", Static)
@@ -507,6 +590,22 @@ class OSTApp(App):
 
     def action_next_track(self):
         self.player.next()
+        self.refresh_player()
+
+    def action_seek_back(self):
+        self.player.seek(-5)
+        self.refresh_player()
+
+    def action_seek_forward(self):
+        self.player.seek(5)
+        self.refresh_player()
+
+    def action_seek_back_large(self):
+        self.player.seek(-10)
+        self.refresh_player()
+
+    def action_seek_forward_large(self):
+        self.player.seek(10)
         self.refresh_player()
 
     def action_previous_track(self):

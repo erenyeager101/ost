@@ -98,8 +98,14 @@ class Player:
     def shuffle(self):
         self.command(["playlist-shuffle"])
 
+    def play_index(self, index):
+        self.command(["playlist-play-index", index])
+
     def volume(self, value):
         self.command(["set_property", "volume", value])
+
+    def seek(self, seconds):
+        self.command(["seek", seconds, "relative"])
 
     def get(self, property_name):
         return self.command(["get_property", property_name])
@@ -110,6 +116,7 @@ class Player:
     def status(self):
         return {
             "title": self.get("media-title"),
+            "metadata": self.get("metadata") or {},
             "playing": not self.get("idle-active"),
             "paused": self.get("pause"),
             "position": self.get("time-pos"),
