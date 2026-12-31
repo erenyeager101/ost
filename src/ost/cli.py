@@ -5,7 +5,7 @@ from . import playlists, search, library, favorites
 
 
 HELP = """
-╭────────────── OST 3.1 ──────────────╮
+╭────────────── OST 3.2.0 ──────────────╮
  library             Browse local music
  favorite            Save current track
  favorites           Show saved tracks
@@ -263,7 +263,7 @@ class OST:
 
         try:
             self.load_playlist(self.current)
-            print("\n✨ Welcome to OST 3.1!")
+            print("\n✨ Welcome to OST 3.2.0!")
             print(HELP)
             self.show_now()
 
